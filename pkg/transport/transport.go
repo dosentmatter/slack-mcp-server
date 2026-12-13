@@ -441,10 +441,11 @@ func ProvideHTTPClient(cookies []*http.Cookie, logger *zap.Logger) *http.Client 
 	}
 
 	transport = NewUserAgentTransport(transport, userAgent, cookies, logger)
+	transport = withRequestControl(transport, logger)
 
 	client := &http.Client{
 		Transport: transport,
-		Timeout:   30 * time.Second,
+		Timeout:   clientTimeout(requestLimiter(logger)),
 	}
 
 	return client
