@@ -30,6 +30,16 @@ type SavedItemRow struct {
 // tools only manage messages.
 const savedItemTypeMessage = "message"
 
+// todo_state values the Slack web client sends in saved.add / saved.update.
+const (
+	todoStateToDo      = "to_do"
+	todoStateCompleted = "completed"
+	todoStateSaved     = "saved"
+
+	markCompleted   = "completed"
+	markUncompleted = "uncompleted"
+)
+
 // slackTsRe matches a Slack message timestamp, e.g. "1234567890.123456".
 var slackTsRe = regexp.MustCompile(`^\d+\.\d+$`)
 
@@ -221,32 +231,32 @@ func (h *SavedHandler) SavedAddHandler(ctx context.Context, request mcp.CallTool
 		return nil, fmt.Errorf("date_due must be a positive unix timestamp, got %d", dateDue)
 	}
 
+	todoState := request.GetString("todo_state", "")
+	if todoState != "" && todoState != todoStateToDo {
+		return nil, fmt.Errorf("todo_state must be %q or omitted, got %q", todoStateToDo, todoState)
+	}
+
 	channelID, ts, err := h.parseSavedItemParams(ctx, request)
 	if err != nil {
 		return nil, err
 	}
 
-	if err := h.apiProvider.Slack().SavedAdd(ctx, savedItemTypeMessage, channelID, ts); err != nil {
+	// date_due and todo_state go in the same saved.add call, like the Slack client.
+	if err := h.apiProvider.Slack().SavedAdd(ctx, savedItemTypeMessage, channelID, ts, dateDue, todoState); err != nil {
 		h.logger.Error("SavedAdd failed",
 			zap.String("item_id", channelID),
 			zap.String("ts", ts),
+			zap.Int64("date_due", dateDue),
+			zap.String("todo_state", todoState),
 			zap.Error(err))
 		return nil, fmt.Errorf("failed to save message: %v", err)
 	}
 
 	result := fmt.Sprintf("Successfully saved message to 'Save for Later' (item_id=%s, ts=%s)", channelID, ts)
-
-	// saved.add only saves the item; a due date / reminder is applied with a
-	// follow-up saved.update, exactly like the Slack client does.
+	if todoState != "" {
+		result += ", added as a to-do"
+	}
 	if dateDue > 0 {
-		if err := h.apiProvider.Slack().SavedUpdate(ctx, savedItemTypeMessage, channelID, ts, "", dateDue); err != nil {
-			h.logger.Error("SavedUpdate (date_due) after SavedAdd failed",
-				zap.String("item_id", channelID),
-				zap.String("ts", ts),
-				zap.Int64("date_due", dateDue),
-				zap.Error(err))
-			return nil, fmt.Errorf("message was saved (item_id=%s, ts=%s) but setting the due date failed: %v", channelID, ts, err)
-		}
 		result += fmt.Sprintf(", due date set to %s", formatUnixTs(dateDue))
 	}
 
@@ -283,24 +293,43 @@ func (h *SavedHandler) SavedUpdateHandler(ctx context.Context, request mcp.CallT
 	if itemID == "" || ts == "" {
 		return nil, fmt.Errorf("item_id and ts are required parameters")
 	}
-	if mark == "" && dateDue == 0 {
-		return nil, fmt.Errorf("at least one of mark or date_due must be provided")
+	todoState := request.GetString("todo_state", "")
+	switch todoState {
+	case "", todoStateToDo, todoStateCompleted, todoStateSaved:
+	default:
+		return nil, fmt.Errorf("todo_state must be %q, %q, %q or omitted, got %q", todoStateToDo, todoStateCompleted, todoStateSaved, todoState)
+	}
+	switch mark {
+	case "", markCompleted, markUncompleted:
+	default:
+		return nil, fmt.Errorf("mark must be %q, %q or omitted, got %q", markCompleted, markUncompleted, mark)
+	}
+	if mark == "" && dateDue == 0 && todoState == "" {
+		return nil, fmt.Errorf("at least one of mark, todo_state or date_due must be provided")
 	}
 
-	err := h.apiProvider.Slack().SavedUpdate(ctx, "message", itemID, ts, mark, dateDue)
+	err := h.apiProvider.Slack().SavedUpdate(ctx, "message", itemID, ts, mark, todoState, dateDue)
 	if err != nil {
 		h.logger.Error("SavedUpdate failed",
 			zap.String("item_id", itemID),
 			zap.String("ts", ts),
 			zap.String("mark", mark),
+			zap.String("todo_state", todoState),
 			zap.Int64("date_due", dateDue),
 			zap.Error(err))
 		return nil, fmt.Errorf("failed to update saved item: %v", err)
 	}
 
 	action := "updated"
-	if mark == "completed" {
+	switch {
+	case mark == markCompleted:
 		action = "marked as completed"
+	case mark == markUncompleted:
+		action = "marked as not completed"
+	case todoState == todoStateSaved:
+		action = "moved to saved"
+	case todoState == todoStateToDo:
+		action = "moved to to-dos"
 	}
 	if dateDue > 0 {
 		dueTime := time.Unix(dateDue, 0).UTC().Format("2006-01-02 15:04")
