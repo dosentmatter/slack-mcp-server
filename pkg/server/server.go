@@ -547,7 +547,7 @@ func NewMCPServer(provider *provider.ApiProvider, logger *zap.Logger, enabledToo
 			mcp.WithTitleAnnotation("List Saved Items"),
 			mcp.WithReadOnlyHintAnnotation(true),
 			mcp.WithString("filter",
-				mcp.Description("Filter saved items: 'saved' (active/in-progress, default), 'completed' (marked done), 'archived'."),
+				mcp.Description("Filter saved items: 'saved' (active/in-progress, default; includes to-dos and plain saved items), 'todo' (in-progress to-dos only), 'saved_with_archived' (plain saved items plus archived), 'completed' (marked done), 'archived'. Values are undocumented by Slack."),
 				mcp.DefaultString("saved"),
 			),
 			mcp.WithNumber("limit",
