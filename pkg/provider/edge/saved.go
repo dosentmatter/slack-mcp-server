@@ -3,6 +3,7 @@ package edge
 import (
 	"context"
 	"runtime/trace"
+	"strconv"
 )
 
 // saved.* API — internal Slack APIs for "Save for Later" panel.
@@ -81,16 +82,22 @@ func (cl *Client) SavedList(ctx context.Context, filter string, limit int, curso
 
 type savedAddForm struct {
 	BaseRequest
-	ItemType string `json:"item_type"`
-	ItemID   string `json:"item_id"`
-	Ts       string `json:"ts,omitempty"`
+	ItemType  string `json:"item_type"`
+	ItemID    string `json:"item_id"`
+	Ts        string `json:"ts,omitempty"`
+	DateDue   int64  `json:"date_due,omitempty"`
+	TodoState string `json:"todo_state,omitempty"`
 	WebClientFields
 }
 
 // SavedAdd adds an item to the user's "Save for Later" list (saved.add).
 // For messages, itemType is "message", itemID is the channel/DM ID and ts is
 // the message timestamp. Replaces the deprecated stars.add API.
-func (cl *Client) SavedAdd(ctx context.Context, itemType, itemID, ts string) error {
+//
+// Like the Slack web client, dateDue (unix seconds, 0 for none) and todoState
+// ("to_do" to add it as a to-do, "" for a plain saved item) are sent in the
+// same call.
+func (cl *Client) SavedAdd(ctx context.Context, itemType, itemID, ts string, dateDue int64, todoState string) error {
 	ctx, task := trace.NewTask(ctx, "SavedAdd")
 	defer task.End()
 
@@ -99,7 +106,9 @@ func (cl *Client) SavedAdd(ctx context.Context, itemType, itemID, ts string) err
 		ItemType:        itemType,
 		ItemID:          itemID,
 		Ts:              ts,
-		WebClientFields: webclientReason("saved-api/addSavedMessage"),
+		DateDue:         dateDue,
+		TodoState:       todoState,
+		WebClientFields: webclientReason("saved-api/saveMessage"),
 	}
 
 	resp, err := cl.PostForm(ctx, "saved.add", values(form, true))
@@ -135,7 +144,7 @@ func (cl *Client) SavedDelete(ctx context.Context, itemType, itemID, ts string) 
 		ItemType:        itemType,
 		ItemID:          itemID,
 		Ts:              ts,
-		WebClientFields: webclientReason("saved-api/deleteSavedMessage"),
+		WebClientFields: webclientReason("saved-api/removeSavedMessage"),
 	}
 
 	resp, err := cl.PostForm(ctx, "saved.delete", values(form, true))
@@ -154,17 +163,48 @@ func (cl *Client) SavedDelete(ctx context.Context, itemType, itemID, ts string) 
 
 type savedUpdateForm struct {
 	BaseRequest
-	ItemType string `json:"item_type"`
-	ItemID   string `json:"item_id"`
-	Ts       string `json:"ts"`
-	Mark     string `json:"mark,omitempty"`
-	DateDue  int64  `json:"date_due,omitempty"`
+	ItemType  string `json:"item_type"`
+	ItemID    string `json:"item_id"`
+	Ts        string `json:"ts"`
+	Mark      string `json:"mark,omitempty"`
+	TodoState string `json:"todo_state,omitempty"`
+	// DateDue is a string so that an explicit "0" (clear the due date) is sent;
+	// an int64 zero would be dropped by omitempty.
+	DateDue string `json:"date_due,omitempty"`
 	WebClientFields
 }
 
-func (cl *Client) SavedUpdate(ctx context.Context, itemType, itemID, ts, mark string, dateDue int64) error {
+// SavedUpdate changes a saved item's completion mark, to-do state or due
+// date, sending what the Slack web client sends for each action:
+//   - mark "completed": todo_state=completed and date_due=0 (unless overridden).
+//   - todoState "saved" (move a to-do back to a plain saved item): date_due=0.
+//   - todoState "to_do" (move a saved item to to-do) and mark "uncompleted"
+//     (reopen a completed item): the caller's dateDue, if any.
+//   - only dateDue: edits the due date/reminder.
+func (cl *Client) SavedUpdate(ctx context.Context, itemType, itemID, ts, mark, todoState string, dateDue int64) error {
 	ctx, task := trace.NewTask(ctx, "SavedUpdate")
 	defer task.End()
+
+	reason := "saved-api/updateSavedMessage"
+	if mark != "" || todoState != "" {
+		reason = "saved-api/updateSavedItemTodoState"
+	}
+	dateDueStr := ""
+	if dateDue > 0 {
+		dateDueStr = strconv.FormatInt(dateDue, 10)
+	}
+	switch {
+	case mark == "completed":
+		reason = "manually_mark_completed"
+		if todoState == "" {
+			todoState = "completed"
+		}
+		if dateDueStr == "" {
+			dateDueStr = "0"
+		}
+	case todoState == "saved" && dateDueStr == "":
+		dateDueStr = "0"
+	}
 
 	form := savedUpdateForm{
 		BaseRequest:     BaseRequest{Token: cl.token},
@@ -172,8 +212,9 @@ func (cl *Client) SavedUpdate(ctx context.Context, itemType, itemID, ts, mark st
 		ItemID:          itemID,
 		Ts:              ts,
 		Mark:            mark,
-		DateDue:         dateDue,
-		WebClientFields: webclientReason("saved-api/updateSavedMessage"),
+		TodoState:       todoState,
+		DateDue:         dateDueStr,
+		WebClientFields: webclientReason(reason),
 	}
 
 	resp, err := cl.PostForm(ctx, "saved.update", values(form, true))

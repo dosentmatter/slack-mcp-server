@@ -581,6 +581,9 @@ func NewMCPServer(provider *provider.ApiProvider, logger *zap.Logger, enabledToo
 				mcp.WithNumber("date_due",
 					mcp.Description("Optional unix timestamp for a due date/reminder on the saved item. Omit or set to 0 for no due date."),
 				),
+				mcp.WithString("todo_state",
+					mcp.Description("Set to 'to_do' to add the message as a to-do instead of a plain saved item (the Slack UI's 'Add to to-do'). Combine with date_due for a to-do with a due date. Omit for a plain saved item or a reminder."),
+				),
 			), savedHandler.SavedAddHandler)
 		}
 
@@ -603,7 +606,7 @@ func NewMCPServer(provider *provider.ApiProvider, logger *zap.Logger, enabledToo
 
 		if shouldAddTool(ToolSavedUpdate, enabledTools, "") {
 			s.AddTool(mcp.NewTool(ToolSavedUpdate,
-				mcp.WithDescription("Update a saved item: mark as completed, set a due date, or both. Use item_id and ts values from saved_list output. To save or unsave a message use saved_add / saved_delete instead."),
+				mcp.WithDescription("Update a saved item or to-do: complete or reopen it, edit its due date/reminder, or move it between saved and to-do. Use item_id and ts values from saved_list output. To save or unsave a message use saved_add / saved_delete instead."),
 				mcp.WithTitleAnnotation("Update Saved Item"),
 				mcp.WithDestructiveHintAnnotation(true),
 				mcp.WithString("item_id",
@@ -615,10 +618,13 @@ func NewMCPServer(provider *provider.ApiProvider, logger *zap.Logger, enabledToo
 					mcp.Description("Message timestamp of the saved item (from saved_list output)."),
 				),
 				mcp.WithString("mark",
-					mcp.Description("Set to 'completed' to mark the item as done."),
+					mcp.Description("'completed' marks the item done (and clears its due date, as the Slack UI does). 'uncompleted' reopens a completed item; pass todo_state='to_do' with it, and optionally a new date_due."),
 				),
 				mcp.WithNumber("date_due",
-					mcp.Description("Unix timestamp for due date/reminder. Set to 0 to clear."),
+					mcp.Description("Unix timestamp for due date/reminder. Completing an item (mark='completed') also clears its due date, as the Slack UI does."),
+				),
+				mcp.WithString("todo_state",
+					mcp.Description("Optional to-do state. 'saved' moves a to-do back to a plain saved item; 'to_do' moves a saved item to the to-dos (pass date_due too, like the UI) or, with mark='uncompleted', reopens a completed item. 'completed' is sent automatically with mark='completed'."),
 				),
 			), savedHandler.SavedUpdateHandler)
 		}
