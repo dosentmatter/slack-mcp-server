@@ -141,8 +141,17 @@ func TestUnitSavedUpdate(t *testing.T) {
 		err := cl.SavedUpdate(context.Background(), "message", "D0123456789", "1700000000.654321", "", "to_do", 1797147795)
 		require.NoError(t, err)
 		assert.Equal(t, "to_do", f.lastForm.Get("todo_state"))
+		assert.False(t, f.lastForm.Has("mark"))
 		assert.Equal(t, "1797147795", f.lastForm.Get("date_due"))
 		assert.Equal(t, "saved-api/updateSavedItemTodoState", f.lastForm.Get("_x_reason"))
+	})
+	t.Run("reopening without todo_state defaults it to to_do and sends no date_due", func(t *testing.T) {
+		cl, f := newTestSavedClient(`{"ok":true}`)
+		err := cl.SavedUpdate(context.Background(), "message", "D0123456789", "1700000000.654321", "uncompleted", "", 0)
+		require.NoError(t, err)
+		assert.Equal(t, "uncompleted", f.lastForm.Get("mark"))
+		assert.Equal(t, "to_do", f.lastForm.Get("todo_state"))
+		assert.False(t, f.lastForm.Has("date_due"))
 	})
 	t.Run("reopening a completed item sends mark=uncompleted with todo_state=to_do", func(t *testing.T) {
 		cl, f := newTestSavedClient(`{"ok":true}`)

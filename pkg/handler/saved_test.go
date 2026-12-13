@@ -116,18 +116,43 @@ func TestUnitFormatUnixTs(t *testing.T) {
 	}
 }
 
-func TestUnitSavedUpdateParamValidation(t *testing.T) {
-	t.Run("item_id and ts are both required", func(t *testing.T) {
-		assert.NotEmpty(t, "C092WJP9Z38", "item_id must be non-empty")
-		assert.NotEmpty(t, "1772034406.593509", "ts must be non-empty")
-	})
-
-	t.Run("mark values", func(t *testing.T) {
-		validMarks := []string{"completed", ""}
-		for _, m := range validMarks {
-			assert.Contains(t, []string{"completed", ""}, m)
+// TestUnitSavedUpdateHandlerValidation covers the parameter validation that runs
+// before any Slack API call. The handler has no API provider, so reaching the
+// API would panic; a passing test proves the input was rejected up front.
+func TestUnitSavedUpdateHandlerValidation(t *testing.T) {
+	h := &SavedHandler{logger: zap.NewNop()}
+	base := func(extra map[string]any) map[string]any {
+		args := map[string]any{"item_id": "C092WJP9Z38", "ts": "1772034406.593509"}
+		for k, v := range extra {
+			args[k] = v
 		}
-	})
+		return args
+	}
+
+	tests := []struct {
+		name    string
+		args    map[string]any
+		wantErr string
+	}{
+		{"missing item_id", map[string]any{"ts": "1772034406.593509", "mark": "completed"}, "item_id and ts are required"},
+		{"missing ts", map[string]any{"item_id": "C092WJP9Z38", "mark": "completed"}, "item_id and ts are required"},
+		{"negative date_due", base(map[string]any{"date_due": -1}), "date_due must be a positive unix timestamp"},
+		{"unknown mark", base(map[string]any{"mark": "done"}), "mark must be"},
+		{"unknown todo_state", base(map[string]any{"todo_state": "archived"}), "todo_state must be"},
+		{"nothing to update", base(nil), "at least one of mark, todo_state or date_due"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := mcp.CallToolRequest{}
+			req.Params.Name = "saved_update"
+			req.Params.Arguments = tt.args
+			res, err := h.SavedUpdateHandler(context.Background(), req)
+			require.Error(t, err)
+			assert.Nil(t, res)
+			assert.Contains(t, err.Error(), tt.wantErr)
+		})
+	}
 }
 
 func TestUnitSavedListResponseParsing(t *testing.T) {
@@ -221,6 +246,11 @@ func TestUnitSavedAddHandlerValidation(t *testing.T) {
 			name:    "negative date_due",
 			args:    map[string]any{"channel_id": "C092WJP9Z38", "ts": "1772034406.593509", "date_due": -5},
 			wantErr: "date_due must be a positive unix timestamp",
+		},
+		{
+			name:    "unknown todo_state",
+			args:    map[string]any{"channel_id": "C092WJP9Z38", "ts": "1772034406.593509", "todo_state": "completed"},
+			wantErr: "todo_state must be",
 		},
 	}
 
