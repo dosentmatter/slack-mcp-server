@@ -226,9 +226,9 @@ func (h *SavedHandler) parseSavedItemParams(ctx context.Context, request mcp.Cal
 func (h *SavedHandler) SavedAddHandler(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	h.logger.Debug("SavedAddHandler called", zap.Any("params", request.Params))
 
-	dateDue := int64(request.GetInt("date_due", 0))
-	if dateDue < 0 {
-		return nil, fmt.Errorf("date_due must be a positive unix timestamp, got %d", dateDue)
+	dateDue, err := parseDateDue(request)
+	if err != nil {
+		return nil, err
 	}
 
 	todoState := request.GetString("todo_state", "")
@@ -282,36 +282,72 @@ func (h *SavedHandler) SavedDeleteHandler(ctx context.Context, request mcp.CallT
 	return mcp.NewToolResultText(fmt.Sprintf("Successfully removed message from 'Save for Later' (item_id=%s, ts=%s)", channelID, ts)), nil
 }
 
-func (h *SavedHandler) SavedUpdateHandler(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	h.logger.Debug("SavedUpdateHandler called", zap.Any("params", request.Params))
-
-	itemID := request.GetString("item_id", "")
-	ts := request.GetString("ts", "")
-	mark := request.GetString("mark", "")
-	dateDue := int64(request.GetInt("date_due", 0))
-
-	if itemID == "" || ts == "" {
-		return nil, fmt.Errorf("item_id and ts are required parameters")
+// parseDateDue reads the optional date_due argument. Unlike request.GetInt, a
+// value that is present but not a number is an error, so a bad date is never
+// silently dropped and reported as success.
+func parseDateDue(request mcp.CallToolRequest) (int64, error) {
+	raw, ok := request.GetArguments()["date_due"]
+	if !ok || raw == nil || raw == "" {
+		return 0, nil
 	}
-	todoState := request.GetString("todo_state", "")
-	if dateDue < 0 {
-		return nil, fmt.Errorf("date_due must be a positive unix timestamp, got %d", dateDue)
+	v, err := request.RequireInt("date_due")
+	if err != nil {
+		return 0, fmt.Errorf("date_due must be a unix timestamp in seconds: %v", err)
 	}
+	if v < 0 {
+		return 0, fmt.Errorf("date_due must be a positive unix timestamp, got %d", v)
+	}
+	return int64(v), nil
+}
+
+// validateUpdateParams rejects values and combinations the Slack web client
+// never sends for saved.update.
+func validateUpdateParams(mark, todoState string, dateDue int64) error {
 	switch todoState {
 	case "", todoStateToDo, todoStateCompleted, todoStateSaved:
 	default:
-		return nil, fmt.Errorf("todo_state must be %q, %q, %q or omitted, got %q", todoStateToDo, todoStateCompleted, todoStateSaved, todoState)
+		return fmt.Errorf("todo_state must be %q, %q, %q or omitted, got %q", todoStateToDo, todoStateCompleted, todoStateSaved, todoState)
 	}
 	switch mark {
 	case "", markCompleted, markUncompleted:
 	default:
-		return nil, fmt.Errorf("mark must be %q, %q or omitted, got %q", markCompleted, markUncompleted, mark)
+		return fmt.Errorf("mark must be %q, %q or omitted, got %q", markCompleted, markUncompleted, mark)
 	}
-	if mark == "" && dateDue == 0 && todoState == "" {
-		return nil, fmt.Errorf("at least one of mark, todo_state or date_due must be provided")
+	switch {
+	case mark == markCompleted && todoState != "" && todoState != todoStateCompleted:
+		return fmt.Errorf("mark=%q cannot be combined with todo_state=%q", mark, todoState)
+	case mark == markUncompleted && todoState != "" && todoState != todoStateToDo:
+		return fmt.Errorf("mark=%q cannot be combined with todo_state=%q", mark, todoState)
+	case todoState == todoStateCompleted && mark != markCompleted:
+		return fmt.Errorf("todo_state=%q requires mark=%q", todoStateCompleted, markCompleted)
+	}
+	if mark == "" && todoState == "" && dateDue == 0 {
+		return fmt.Errorf("at least one of mark, todo_state or date_due must be provided")
+	}
+	return nil
+}
+
+func (h *SavedHandler) SavedUpdateHandler(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	h.logger.Debug("SavedUpdateHandler called", zap.Any("params", request.Params))
+
+	mark := request.GetString("mark", "")
+	todoState := request.GetString("todo_state", "")
+	dateDue, err := parseDateDue(request)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateUpdateParams(mark, todoState, dateDue); err != nil {
+		return nil, err
 	}
 
-	err := h.apiProvider.Slack().SavedUpdate(ctx, "message", itemID, ts, mark, todoState, dateDue)
+	// Same item_id/ts handling as saved_add and saved_delete: trim, validate the
+	// ts format and resolve #name / @name.
+	itemID, ts, err := h.parseSavedItemParams(ctx, request)
+	if err != nil {
+		return nil, err
+	}
+
+	err = h.apiProvider.Slack().SavedUpdate(ctx, savedItemTypeMessage, itemID, ts, mark, todoState, dateDue)
 	if err != nil {
 		h.logger.Error("SavedUpdate failed",
 			zap.String("item_id", itemID),

@@ -621,7 +621,7 @@ func NewMCPServer(provider *provider.ApiProvider, logger *zap.Logger, enabledToo
 					mcp.Description("'completed' marks the item done (and clears its due date, as the Slack UI does). 'uncompleted' reopens a completed item; pass todo_state='to_do' with it, and optionally a new date_due."),
 				),
 				mcp.WithNumber("date_due",
-					mcp.Description("Unix timestamp for due date/reminder. Completing an item (mark='completed') also clears its due date, as the Slack UI does."),
+					mcp.Description("Unix timestamp for due date/reminder. Completing an item (mark='completed') clears its due date, as the Slack UI does, unless you pass a date_due."),
 				),
 				mcp.WithString("todo_state",
 					mcp.Description("Optional to-do state. 'saved' moves a to-do back to a plain saved item; 'to_do' moves a saved item to the to-dos (pass date_due too, like the UI) or, with mark='uncompleted', reopens a completed item. 'completed' is sent automatically with mark='completed'."),

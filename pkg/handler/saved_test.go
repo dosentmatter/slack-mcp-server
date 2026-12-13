@@ -134,9 +134,17 @@ func TestUnitSavedUpdateHandlerValidation(t *testing.T) {
 		args    map[string]any
 		wantErr string
 	}{
-		{"missing item_id", map[string]any{"ts": "1772034406.593509", "mark": "completed"}, "item_id and ts are required"},
-		{"missing ts", map[string]any{"item_id": "C092WJP9Z38", "mark": "completed"}, "item_id and ts are required"},
+		{"missing item_id", map[string]any{"ts": "1772034406.593509", "mark": "completed"}, "and ts are required"},
+		{"missing ts", map[string]any{"item_id": "C092WJP9Z38", "mark": "completed"}, "and ts are required"},
+		{"malformed ts", base(map[string]any{"mark": "completed", "ts": "p1772034406593509"}), "ts must be a Slack message timestamp"},
 		{"negative date_due", base(map[string]any{"date_due": -1}), "date_due must be a positive unix timestamp"},
+		{"unparseable date_due", base(map[string]any{"todo_state": "to_do", "date_due": "tomorrow"}), "date_due must be a unix timestamp"},
+		{"date_due of the wrong type", base(map[string]any{"todo_state": "to_do", "date_due": true}), "date_due must be a unix timestamp"},
+		{"completed state without mark", base(map[string]any{"todo_state": "completed"}), `requires mark="completed"`},
+		{"completed state with uncompleted mark", base(map[string]any{"mark": "uncompleted", "todo_state": "completed"}), "cannot be combined"},
+		{"completed mark with to_do state", base(map[string]any{"mark": "completed", "todo_state": "to_do"}), "cannot be combined"},
+		{"completed mark with saved state", base(map[string]any{"mark": "completed", "todo_state": "saved"}), "cannot be combined"},
+		{"uncompleted mark with saved state", base(map[string]any{"mark": "uncompleted", "todo_state": "saved"}), "cannot be combined"},
 		{"unknown mark", base(map[string]any{"mark": "done"}), "mark must be"},
 		{"unknown todo_state", base(map[string]any{"todo_state": "archived"}), "todo_state must be"},
 		{"nothing to update", base(nil), "at least one of mark, todo_state or date_due"},
@@ -251,6 +259,11 @@ func TestUnitSavedAddHandlerValidation(t *testing.T) {
 			name:    "unknown todo_state",
 			args:    map[string]any{"channel_id": "C092WJP9Z38", "ts": "1772034406.593509", "todo_state": "completed"},
 			wantErr: "todo_state must be",
+		},
+		{
+			name:    "unparseable date_due is an error, not silently dropped",
+			args:    map[string]any{"channel_id": "C092WJP9Z38", "ts": "1772034406.593509", "date_due": "2026-12-14"},
+			wantErr: "date_due must be a unix timestamp",
 		},
 	}
 
