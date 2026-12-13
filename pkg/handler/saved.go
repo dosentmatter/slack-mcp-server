@@ -294,6 +294,9 @@ func (h *SavedHandler) SavedUpdateHandler(ctx context.Context, request mcp.CallT
 		return nil, fmt.Errorf("item_id and ts are required parameters")
 	}
 	todoState := request.GetString("todo_state", "")
+	if dateDue < 0 {
+		return nil, fmt.Errorf("date_due must be a positive unix timestamp, got %d", dateDue)
+	}
 	switch todoState {
 	case "", todoStateToDo, todoStateCompleted, todoStateSaved:
 	default:

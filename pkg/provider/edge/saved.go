@@ -179,7 +179,8 @@ type savedUpdateForm struct {
 //   - mark "completed": todo_state=completed and date_due=0 (unless overridden).
 //   - todoState "saved" (move a to-do back to a plain saved item): date_due=0.
 //   - todoState "to_do" (move a saved item to to-do) and mark "uncompleted"
-//     (reopen a completed item): the caller's dateDue, if any.
+//     (reopen a completed item, which implies todo_state=to_do): the caller's
+//     dateDue, if any.
 //   - only dateDue: edits the due date/reminder.
 func (cl *Client) SavedUpdate(ctx context.Context, itemType, itemID, ts, mark, todoState string, dateDue int64) error {
 	ctx, task := trace.NewTask(ctx, "SavedUpdate")
@@ -202,6 +203,8 @@ func (cl *Client) SavedUpdate(ctx context.Context, itemType, itemID, ts, mark, t
 		if dateDueStr == "" {
 			dateDueStr = "0"
 		}
+	case mark == "uncompleted" && todoState == "":
+		todoState = "to_do"
 	case todoState == "saved" && dateDueStr == "":
 		dateDueStr = "0"
 	}
