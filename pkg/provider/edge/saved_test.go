@@ -77,6 +77,14 @@ func TestUnitSavedAdd(t *testing.T) {
 		assert.False(t, f.lastForm.Has("date_due"))
 		assert.False(t, f.lastForm.Has("todo_state"))
 	})
+	t.Run("a reminder sends date_due without todo_state", func(t *testing.T) {
+		cl, f := newTestSavedClient(`{"ok":true}`)
+		err := cl.SavedAdd(context.Background(), "message", "C0123456789", "1700000000.123456", 1797145262, "")
+		require.NoError(t, err)
+		assert.Equal(t, "1797145262", f.lastForm.Get("date_due"))
+		assert.False(t, f.lastForm.Has("todo_state"))
+		assert.Equal(t, "saved-api/saveMessage", f.lastForm.Get("_x_reason"))
+	})
 	t.Run("sends date_due and todo_state in the same call for a to-do", func(t *testing.T) {
 		cl, f := newTestSavedClient(`{"ok":true}`)
 		err := cl.SavedAdd(context.Background(), "message", "C0123456789", "1700000000.123456", 1797145262, "to_do")
@@ -117,6 +125,13 @@ func TestUnitSavedUpdate(t *testing.T) {
 		assert.Equal(t, "completed", f.lastForm.Get("todo_state"))
 		assert.Equal(t, "0", f.lastForm.Get("date_due"))
 		assert.Equal(t, "manually_mark_completed", f.lastForm.Get("_x_reason"))
+	})
+	t.Run("completing with an explicit due date keeps that date instead of 0", func(t *testing.T) {
+		cl, f := newTestSavedClient(`{"ok":true}`)
+		err := cl.SavedUpdate(context.Background(), "message", "D0123456789", "1700000000.654321", "completed", "", 1797145262)
+		require.NoError(t, err)
+		assert.Equal(t, "completed", f.lastForm.Get("todo_state"))
+		assert.Equal(t, "1797145262", f.lastForm.Get("date_due"))
 	})
 	t.Run("setting only a due date sends no mark or todo_state", func(t *testing.T) {
 		cl, f := newTestSavedClient(`{"ok":true}`)
@@ -161,6 +176,26 @@ func TestUnitSavedUpdate(t *testing.T) {
 		assert.Equal(t, "to_do", f.lastForm.Get("todo_state"))
 		assert.Equal(t, "1797147620", f.lastForm.Get("date_due"))
 		assert.Equal(t, "saved-api/updateSavedItemTodoState", f.lastForm.Get("_x_reason"))
+	})
+}
+
+func TestUnitSavedClearCompleted(t *testing.T) {
+	t.Run("posts only the token and web client fields to saved.clearCompleted", func(t *testing.T) {
+		cl, f := newTestSavedClient(`{"ok":true}`)
+		err := cl.SavedClearCompleted(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, "https://example.slack.com/api/saved.clearCompleted", f.lastReq.URL.String())
+		assert.Equal(t, "xoxc-test-token", f.lastForm.Get("token"))
+		assert.Equal(t, "manually_marked_all_completed", f.lastForm.Get("_x_reason"))
+		assert.False(t, f.lastForm.Has("item_id"))
+	})
+	t.Run("returns APIError on ok=false", func(t *testing.T) {
+		cl, _ := newTestSavedClient(`{"ok":false,"error":"not_allowed_token_type"}`)
+		err := cl.SavedClearCompleted(context.Background())
+		require.Error(t, err)
+		apiErr, ok := err.(*APIError)
+		require.True(t, ok, "expected *APIError, got %T", err)
+		assert.Equal(t, "saved.clearCompleted", apiErr.Endpoint)
 	})
 }
 
